@@ -1,0 +1,24 @@
+fastapi==0.168.0
+uvicorn[standard]==0.56.0
+python-dotenv==1.2.4
+pydantic==2.14.4
+python-multipart==0.0.34
+langchain-core==0.3.86
+langchain-community==0.3.31
+langchain-text-splitters==0.3.11
+langchain-openai==0.3.35
+langchain-google-genai==2.1.12
+langchain-ollama==0.3.10
+langchain-huggingface==0.3.1
+langchain-chroma==0.2.6
+chromadb==1.5.9
+faiss-cpu==1.16.1
+rank-bm25==0.2.2
+pypdf==7.3.1
+python-docx==1.2.0
+ragas==0.2.15
+pandas==3.1.2
+pyvi==0.1.1
+sentence-transformers==4.1.0
+transformers==4.57.6
+# torch được cài kèm sentence-transformers; Dockerfile dùng bản CPU

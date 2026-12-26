@@ -1,0 +1,6 @@
+[
+  {"question": "Đề tài 6 so sánh những mô hình embedding nào?", "ground_truth": "ada-002, BGE-M3 và PhoBERT."},
+  {"question": "Trưởng nhóm 9 là ai?", "ground_truth": "Bùi Thái Sơn."},
+  {"question": "Kiến trúc hệ thống gồm những tầng nào?", "ground_truth": "Tầng giao diện, tầng ứng dụng và điều phối RAG, tầng lưu trữ, tầng hạ tầng và LLMOps."},
+  {"question": "File ingestion.py có nhiệm vụ gì?", "ground_truth": "Đọc PDF/DOCX/TXT, làm sạch và chia chunk."}
+]

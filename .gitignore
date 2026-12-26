@@ -1,0 +1,38 @@
+# Python & môi trường ảo
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+
+# Biến môi trường & bí mật
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Vector DB & file dữ liệu dung lượng lớn (lưu local/Drive, tránh làm phình repo)
+chroma_db/
+faiss_index/
+.cache/
+data/processed/
+data/raw/*.pdf
+data/raw/*.docx
+*.sqlite3
+*.db
+
+# Node / IDE / OS
+node_modules/
+dist/
+build/
+.DS_Store
+Thumbs.db
+~$*
+.vscode/
+.idea/
+models/
