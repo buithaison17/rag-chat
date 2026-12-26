@@ -4,8 +4,10 @@ import {
   AlertCircle,
   CheckCircle2,
   DatabaseZap,
+  FileCode2,
   FileText,
   Folder,
+  HardDrive,
   Loader2,
   RefreshCw,
   Search,
@@ -13,13 +15,18 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { Badge, Button, EmptyState } from '../components/common/UI';
+import { Badge, Button, Card, EmptyState } from '../components/common/UI';
 import { useAuth } from '../contexts/AuthContext';
 import { api, getApiErrorMessage } from '../lib/api';
-import { formatBytes, formatDateTime } from '../lib/utils';
+import { cn, formatBytes, formatDateTime } from '../lib/utils';
 import type { DocumentItem, IngestRun, ModelsResponse } from '../types/api';
 
 const ALLOWED_EXTS = ['.pdf', '.docx', '.txt', '.md'];
+
+function getFileExt(name: string): string {
+  const idx = name.lastIndexOf('.');
+  return idx >= 0 ? name.slice(idx + 1).toUpperCase() : 'FILE';
+}
 
 export function DocumentsPage() {
   const { isAdmin } = useAuth();
@@ -31,7 +38,6 @@ export function DocumentsPage() {
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
 
-  // Ingest controls
   const [embedding, setEmbedding] = useState('gemini');
   const [store, setStore] = useState('chroma');
   const [triggeringIngest, setTriggeringIngest] = useState(false);
@@ -61,7 +67,6 @@ export function DocumentsPage() {
     enabled: isAdmin,
   });
 
-  // Poll background ingest run status every 2s until finished
   const { data: activeRun } = useQuery({
     queryKey: ['ingest-run', activeRunId],
     queryFn: async () => (await api.get<IngestRun>(`/api/ingest/runs/${activeRunId}`)).data,
@@ -82,6 +87,9 @@ export function DocumentsPage() {
     setActiveRunId(null);
   }, [activeRun, queryClient]);
 
+  const totalBytes = documents.reduce((acc, d) => acc + (d.size_bytes || 0), 0);
+  const latestRun = ingestRuns[0];
+
   const handleUploadFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setUploading(true);
@@ -99,7 +107,7 @@ export function DocumentsPage() {
         successCount += 1;
       }
       if (successCount > 0) {
-        toast.success(`Đã tải lên ${successCount} tài liệu. Hãy chạy Lập chỉ mục (Ingest) để cập nhật Vector DB.`);
+        toast.success(`Đã tải lên ${successCount} tài liệu. Nhấn "Chạy Ingest nền" để cập nhật chỉ mục.`);
         await queryClient.invalidateQueries({ queryKey: ['documents'] });
       }
     } catch (err) {
@@ -120,7 +128,7 @@ export function DocumentsPage() {
     if (!window.confirm(`Xóa tài liệu "${doc.filename}" khỏi kho dữ liệu?`)) return;
     try {
       await api.delete(`/api/documents/${doc.id}`);
-      toast.success(`Đã xóa ${doc.filename}. Hãy chạy lại Ingest để cập nhật chỉ mục.`);
+      toast.success(`Đã xóa ${doc.filename}. Hãy chạy lại Ingest để cập nhật Vector DB.`);
       await queryClient.invalidateQueries({ queryKey: ['documents'] });
     } catch (err) {
       toast.error(getApiErrorMessage(err, 'Không thể xóa tài liệu'));
@@ -147,13 +155,13 @@ export function DocumentsPage() {
 
   return (
     <div className="h-full overflow-y-auto p-6 lg:p-8">
-      <div className="mx-auto max-w-6xl space-y-6">
+      <div className="mx-auto max-w-6xl space-y-6 animate-fade-up">
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-ink">Kho tài liệu nội bộ</h1>
+            <h1 className="font-display text-2xl font-bold tracking-tight text-ink">Kho tài liệu tri thức</h1>
             <p className="mt-1 text-sm text-ink-muted">
-              Quản lý tài liệu nguồn (PDF, DOCX, TXT, MD) và đồng bộ chỉ mục Vector DB cho hệ thống RAG.
+              Quản lý tài liệu nội bộ, khử nhiễu PDF tự động và đồng bộ chỉ mục Vector Database.
             </p>
           </div>
           <Button
@@ -162,25 +170,59 @@ export function DocumentsPage() {
             onClick={() => void queryClient.invalidateQueries({ queryKey: ['documents'] })}
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Đồng bộ danh sách
+            Đồng bộ ngay
           </Button>
         </div>
 
-        {/* Active background ingest banner */}
+        {/* Summary Strip */}
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Card className="p-4 flex items-center gap-3.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-soft text-brand">
+              <FileText className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <p className="text-xs text-ink-muted">Tổng tài liệu</p>
+              <p className="font-mono text-lg font-bold text-ink tabular-nums">{documents.length}</p>
+            </div>
+          </Card>
+
+          <Card className="p-4 flex items-center gap-3.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/10 text-cyan-accent">
+              <HardDrive className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <p className="text-xs text-ink-muted">Tổng dung lượng</p>
+              <p className="font-mono text-lg font-bold text-ink tabular-nums">{formatBytes(totalBytes)}</p>
+            </div>
+          </Card>
+
+          <Card className="p-4 flex items-center gap-3.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-success">
+              <DatabaseZap className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs text-ink-muted">Chỉ mục gần nhất</p>
+              <p className="truncate font-mono text-sm font-semibold text-ink">
+                {latestRun ? `${latestRun.embedding}/${latestRun.store} (${latestRun.chunks_count ?? 0} chunks)` : 'Chưa chạy'}
+              </p>
+            </div>
+          </Card>
+        </div>
+
+        {/* Active Background Ingest Banner */}
         {activeRun && activeRun.status === 'running' && (
-          <div className="flex items-center gap-3 rounded-xl border border-brand/30 bg-brand-soft px-4 py-3 text-sm text-brand">
+          <div className="flex items-center gap-3 rounded-2xl border border-brand/30 bg-brand-soft px-4 py-3.5 text-sm text-brand">
             <Loader2 className="h-4 w-4 animate-spin shrink-0" />
             <span>
               Đang lập chỉ mục nền cho <strong className="font-mono">{activeRun.embedding}</strong> /{' '}
-              <strong className="font-mono">{activeRun.store}</strong>... Hệ thống sẽ tự cập nhật khi hoàn tất.
+              <strong className="font-mono">{activeRun.store}</strong>... Trạng thái sẽ tự cập nhật khi hoàn tất.
             </span>
           </div>
         )}
 
-        {/* Admin Upload + Ingest Bar */}
+        {/* Admin Bento: Upload + Ingest */}
         {isAdmin && (
-          <div className="grid gap-4 lg:grid-cols-3">
-            {/* Upload Dropzone */}
+          <div className="grid gap-4 lg:grid-cols-12">
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -188,19 +230,32 @@ export function DocumentsPage() {
               }}
               onDragLeave={() => setDragging(false)}
               onDrop={handleDrop}
-              className={`lg:col-span-2 flex flex-col sm:flex-row items-center justify-between gap-4 rounded-xl border-2 border-dashed p-5 transition-colors ${
-                dragging ? 'border-brand bg-brand-soft/60' : 'border-line bg-surface'
-              }`}
+              className={cn(
+                'lg:col-span-8 flex flex-col sm:flex-row items-center justify-between gap-4 rounded-2xl border-2 border-dashed p-6 transition-all',
+                dragging
+                  ? 'border-brand bg-brand-soft/60'
+                  : 'border-line hover:border-line-strong bg-surface',
+              )}
             >
-              <div className="flex items-center gap-3.5">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand">
-                  <UploadCloud className="h-5 w-5" aria-hidden="true" />
+              <div className="flex items-center gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-soft text-brand">
+                  <UploadCloud className="h-6 w-6" aria-hidden="true" />
                 </div>
-                <div>
-                  <p className="text-sm font-semibold text-ink">Tải tài liệu mới lên data/raw</p>
-                  <p className="text-xs text-ink-muted">
-                    Kéo thả hoặc chọn file PDF, DOCX, TXT, MD (tối đa 20 MB/file)
+                <div className="space-y-1">
+                  <p className="font-display text-sm font-semibold text-ink">
+                    Tải tài liệu mới lên <span className="font-mono text-brand">data/raw</span>
                   </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {['PDF', 'DOCX', 'TXT', 'MD'].map((ext) => (
+                      <span
+                        key={ext}
+                        className="rounded-md bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-muted"
+                      >
+                        .{ext}
+                      </span>
+                    ))}
+                    <span className="text-xs text-ink-muted">· tối đa 20 MB</span>
+                  </div>
                 </div>
               </div>
               <div>
@@ -212,28 +267,23 @@ export function DocumentsPage() {
                   className="hidden"
                   onChange={(e) => void handleUploadFiles(e.target.files)}
                 />
-                <Button
-                  type="button"
-                  loading={uploading}
-                  onClick={() => fileInputRef.current?.click()}
-                >
+                <Button type="button" loading={uploading} onClick={() => fileInputRef.current?.click()}>
                   Chọn tài liệu
                 </Button>
               </div>
             </div>
 
-            {/* Trigger Ingest Box */}
-            <div className="rounded-xl border border-line bg-surface p-5 space-y-3">
+            <Card className="lg:col-span-4 p-5 flex flex-col justify-between gap-3.5">
               <div className="flex items-center gap-2">
                 <DatabaseZap className="h-4 w-4 text-brand" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-ink">Lập chỉ mục (Ingest)</h2>
+                <h2 className="font-display text-sm font-semibold text-ink">Xây dựng chỉ mục</h2>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <select
                   aria-label="Chọn Embedding để Ingest"
                   value={embedding}
                   onChange={(e) => setEmbedding(e.target.value)}
-                  className="h-9 rounded-lg border border-line bg-canvas px-2 font-mono text-xs text-ink focus:border-brand focus:outline-none cursor-pointer"
+                  className="h-9 rounded-xl border border-line bg-canvas px-2.5 font-mono text-xs text-ink focus:border-brand focus:outline-none cursor-pointer"
                 >
                   {(models?.embeddings ?? ['gemini', 'bge-m3', 'ada-002', 'phobert']).map((item) => (
                     <option key={item} value={item}>
@@ -245,7 +295,7 @@ export function DocumentsPage() {
                   aria-label="Chọn Vector Store để Ingest"
                   value={store}
                   onChange={(e) => setStore(e.target.value)}
-                  className="h-9 rounded-lg border border-line bg-canvas px-2 font-mono text-xs text-ink focus:border-brand focus:outline-none cursor-pointer"
+                  className="h-9 rounded-xl border border-line bg-canvas px-2.5 font-mono text-xs text-ink focus:border-brand focus:outline-none cursor-pointer"
                 >
                   {(models?.stores ?? ['chroma', 'faiss']).map((item) => (
                     <option key={item} value={item}>
@@ -259,16 +309,16 @@ export function DocumentsPage() {
                 loading={triggeringIngest || Boolean(activeRunId)}
                 onClick={() => void handleIngest()}
                 className="w-full"
-                size="sm"
+                size="md"
               >
                 Chạy Ingest nền
               </Button>
-            </div>
+            </Card>
           </div>
         )}
 
-        {/* Filter & Document Table */}
-        <section className="rounded-xl border border-line bg-surface overflow-hidden">
+        {/* Document List */}
+        <Card className="overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4">
             <div className="relative flex-1 min-w-[220px] max-w-md">
               <Search
@@ -281,27 +331,35 @@ export function DocumentsPage() {
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Tìm theo tên tài liệu..."
                 aria-label="Tìm theo tên tài liệu"
-                className="h-9 w-full rounded-lg border border-line bg-canvas pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
+                className="h-9 w-full rounded-xl border border-line bg-canvas pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
               />
             </div>
 
-            <div className="flex items-center gap-2">
-              <select
-                aria-label="Lọc theo thư mục"
-                value={folderFilter}
-                onChange={(e) => setFolderFilter(e.target.value)}
-                className="h-9 rounded-lg border border-line bg-canvas px-3 text-xs text-ink focus:border-brand focus:outline-none cursor-pointer"
-              >
-                <option value="">Tất cả thư mục</option>
-                <option value="raw">data/raw</option>
-                <option value="docs">data/docs</option>
-              </select>
-              <Badge tone="neutral">{documents.length} tài liệu</Badge>
+            <div className="inline-flex items-center rounded-xl border border-line bg-canvas p-0.5 text-xs">
+              {[
+                { value: '', label: 'Tất cả' },
+                { value: 'raw', label: 'data/raw' },
+                { value: 'docs', label: 'data/docs' },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setFolderFilter(opt.value)}
+                  className={cn(
+                    'rounded-lg px-3 py-1 font-medium transition-colors cursor-pointer',
+                    folderFilter === opt.value
+                      ? 'bg-surface text-ink shadow-2xs'
+                      : 'text-ink-muted hover:text-ink',
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
 
           {isLoading ? (
-            <div className="flex items-center justify-center py-12 text-sm text-ink-muted gap-2">
+            <div className="flex items-center justify-center py-14 text-sm text-ink-muted gap-2">
               <Loader2 className="h-4 w-4 animate-spin text-brand" />
               Đang tải danh sách tài liệu...
             </div>
@@ -311,16 +369,16 @@ export function DocumentsPage() {
               title="Chưa có tài liệu nào"
               description={
                 isAdmin
-                  ? 'Hãy tải lên file PDF, DOCX, TXT hoặc MD ở khu vực phía trên rồi chạy Ingest.'
+                  ? 'Hãy kéo thả file PDF, DOCX, TXT hoặc MD vào khung tải lên phía trên rồi chạy Ingest.'
                   : 'Quản trị viên chưa tải lên tài liệu nội bộ nào.'
               }
             />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-line bg-canvas/70 text-xs font-semibold text-ink-muted">
+                <thead className="border-b border-line bg-canvas/70 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                   <tr>
-                    <th className="px-4 py-3">Tên tài liệu</th>
+                    <th className="px-4 py-3">Tài liệu</th>
                     <th className="px-4 py-3">Thư mục</th>
                     <th className="px-4 py-3">Dung lượng</th>
                     <th className="px-4 py-3">Ngày cập nhật</th>
@@ -328,81 +386,95 @@ export function DocumentsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {documents.map((doc) => (
-                    <tr key={doc.id} className="hover:bg-surface-muted/50 transition-colors">
-                      <td className="px-4 py-3 font-medium text-ink">
-                        <span className="inline-flex items-center gap-2">
-                          <FileText className="h-4 w-4 text-brand shrink-0" aria-hidden="true" />
-                          <span className="font-mono text-xs">{doc.filename}</span>
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge tone={doc.folder === 'raw' ? 'brand' : 'neutral'}>
-                          <Folder className="h-3 w-3" />
-                          {doc.folder}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs text-ink-muted">
-                        {formatBytes(doc.size_bytes)}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs text-ink-muted">
-                        {formatDateTime(doc.created_at)}
-                      </td>
-                      {isAdmin && (
-                        <td className="px-4 py-3 text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={doc.folder !== 'raw'}
-                            title={
-                              doc.folder !== 'raw'
-                                ? 'Chỉ hỗ trợ xóa tài liệu trong data/raw'
-                                : 'Xóa tài liệu'
-                            }
-                            onClick={() => void handleDelete(doc)}
-                            className="text-danger hover:text-danger hover:bg-red-500/10"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            Xóa
-                          </Button>
+                  {documents.map((doc) => {
+                    const ext = getFileExt(doc.filename);
+                    return (
+                      <tr key={doc.id} className="hover:bg-surface-muted/40 transition-colors">
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className={cn(
+                                'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-[10px] font-bold',
+                                ext === 'PDF'
+                                  ? 'bg-red-500/10 text-red-600 dark:text-red-400'
+                                  : ext === 'DOCX'
+                                    ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                                    : 'bg-surface-muted text-ink-muted',
+                              )}
+                            >
+                              {ext === 'MD' ? <FileCode2 className="h-4 w-4" /> : ext}
+                            </span>
+                            <span className="font-mono text-xs font-medium text-ink">{doc.filename}</span>
+                          </div>
                         </td>
-                      )}
-                    </tr>
-                  ))}
+                        <td className="px-4 py-3">
+                          <Badge tone={doc.folder === 'raw' ? 'brand' : 'neutral'}>
+                            <Folder className="h-3 w-3" />
+                            {doc.folder}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs text-ink-muted tabular-nums">
+                          {formatBytes(doc.size_bytes)}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs text-ink-muted tabular-nums">
+                          {formatDateTime(doc.created_at)}
+                        </td>
+                        {isAdmin && (
+                          <td className="px-4 py-3 text-right">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={doc.folder !== 'raw'}
+                              title={
+                                doc.folder !== 'raw'
+                                  ? 'Chỉ hỗ trợ xóa tài liệu trong data/raw'
+                                  : 'Xóa tài liệu'
+                              }
+                              onClick={() => void handleDelete(doc)}
+                              className="text-danger hover:text-danger hover:bg-red-500/10"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Xóa
+                            </Button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
-        </section>
+        </Card>
 
-        {/* Admin Ingest History */}
+        {/* Admin Ingest Runs History */}
         {isAdmin && (
-          <section className="rounded-xl border border-line bg-surface overflow-hidden">
-            <div className="border-b border-line px-4 py-3.5 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-ink">Lịch sử lập chỉ mục gần đây</h2>
+          <Card className="overflow-hidden">
+            <div className="border-b border-line px-5 py-3.5 flex items-center justify-between">
+              <h2 className="font-display text-sm font-semibold text-ink">Lịch sử lập chỉ mục gần đây</h2>
               <Badge tone="neutral">{ingestRuns.length} lượt</Badge>
             </div>
             {ingestRuns.length === 0 ? (
-              <p className="p-6 text-center text-xs text-ink-muted">Chưa có lịch sử lập chỉ mục nào.</p>
+              <p className="p-8 text-center text-xs text-ink-muted">Chưa có lịch sử lập chỉ mục nào.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-line bg-canvas/70 text-ink-muted">
+                  <thead className="border-b border-line bg-canvas/70 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                     <tr>
                       <th className="px-4 py-2.5">Embedding / Store</th>
                       <th className="px-4 py-2.5">Trạng thái</th>
-                      <th className="px-4 py-2.5">Files / Chunks</th>
+                      <th className="px-4 py-2.5">Kết quả</th>
                       <th className="px-4 py-2.5">Thời gian</th>
-                      <th className="px-4 py-2.5">Ghi chú lỗi</th>
+                      <th className="px-4 py-2.5">Ghi chú</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
                     {ingestRuns.map((run) => (
-                      <tr key={run.id}>
-                        <td className="px-4 py-2.5 font-mono text-ink">
+                      <tr key={run.id} className="hover:bg-surface-muted/40 transition-colors">
+                        <td className="px-4 py-3 font-mono font-medium text-ink">
                           {run.embedding} / {run.store}
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-4 py-3">
                           <Badge
                             tone={
                               run.status === 'success'
@@ -418,13 +490,13 @@ export function DocumentsPage() {
                             {run.status}
                           </Badge>
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-ink-muted">
+                        <td className="px-4 py-3 font-mono text-ink-muted tabular-nums">
                           {run.files_count ?? '—'} files · {run.chunks_count ?? '—'} chunks
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-ink-muted">
+                        <td className="px-4 py-3 font-mono text-ink-muted tabular-nums">
                           {formatDateTime(run.created_at)}
                         </td>
-                        <td className="px-4 py-2.5 text-danger max-w-xs truncate">
+                        <td className="px-4 py-3 text-danger max-w-xs truncate">
                           {run.errors?.length ? run.errors.join('; ') : '—'}
                         </td>
                       </tr>
@@ -433,7 +505,7 @@ export function DocumentsPage() {
                 </table>
               </div>
             )}
-          </section>
+          </Card>
         )}
       </div>
     </div>

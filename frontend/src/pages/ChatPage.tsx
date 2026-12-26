@@ -2,37 +2,54 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowUpRight,
   BookMarked,
   Bot,
+  Database,
+  FileText,
   Loader2,
   PanelLeft,
   Send,
-  SlidersHorizontal,
   Sparkles,
   User as UserIcon,
   X,
+  Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { CitationPanel } from '../components/chat/CitationPanel';
 import { ConversationSidebar } from '../components/chat/ConversationSidebar';
 import { MarkdownContent } from '../components/chat/MarkdownContent';
 import { MessageBubble } from '../components/chat/MessageBubble';
-import { Button } from '../components/common/UI';
+import { Badge, Button } from '../components/common/UI';
 import { api, getApiErrorMessage, getStoredToken } from '../lib/api';
+import { cn } from '../lib/utils';
 import type {
   ChatAskResponse,
   Conversation,
   ConversationDetail,
+  DocumentItem,
   Message,
   MessageSource,
   ModelsResponse,
 } from '../types/api';
 
-const SUGGESTED_PROMPTS = [
-  'Kiến trúc hệ thống RAG gồm những tầng nào?',
-  'Quy ước đặt tên nhánh và cấu trúc thư mục dự án là gì?',
-  'Tóm tắt nội dung chính về lôgích mệnh đề, tập hợp và đại số Boole',
-  'Các tài liệu hiện có trong hệ thống gồm những file nào?',
+const STARTER_CARDS = [
+  {
+    tag: 'Kiến trúc',
+    prompt: 'Kiến trúc hệ thống RAG gồm những tầng nào và nhiệm vụ từng tầng?',
+  },
+  {
+    tag: 'Tóm tắt chương',
+    prompt: 'MỞ ĐẦU VỀ LÔGÍCH MỆNH ĐỀ, TẬP HỢP ÁNH XẠ VÀ ĐẠI SỐ BOOLE',
+  },
+  {
+    tag: 'Quy ước',
+    prompt: 'Quy ước đặt tên nhánh và cấu trúc thư mục dự án là gì?',
+  },
+  {
+    tag: 'Kho tri thức',
+    prompt: 'Liệt kê các tài liệu hiện có và nội dung chính của từng tài liệu',
+  },
 ];
 
 interface StreamDraft {
@@ -73,6 +90,12 @@ export function ChatPage() {
     queryKey: ['models'],
     queryFn: async () => (await api.get<ModelsResponse>('/api/models')).data,
     staleTime: 5 * 60 * 1000,
+  });
+
+  const { data: docs = [] } = useQuery({
+    queryKey: ['documents-count'],
+    queryFn: async () => (await api.get<DocumentItem[]>('/api/documents', { params: { sync: false } })).data,
+    staleTime: 60 * 1000,
   });
 
   useEffect(() => {
@@ -194,7 +217,6 @@ export function ChatPage() {
     let pendingChars = '';
     let streamFinished = false;
 
-    // Nhả chữ mượt từng cụm nhỏ thay vì hiện cả đoạn lớn cùng lúc khi Gemini trả chunk dài
     const drainTimer = window.setInterval(() => {
       if (!pendingChars) return;
       const step = streamFinished
@@ -241,9 +263,7 @@ export function ChatPage() {
             setStreamDraft((prev) => (prev ? { ...prev, sources: mapped } : prev));
           } else if (ev.type === 'token') {
             const delta = String(ev.content ?? '');
-            if (delta) {
-              pendingChars += delta;
-            }
+            if (delta) pendingChars += delta;
           } else if (ev.type === 'error') {
             throw new Error(String(ev.detail || 'Lỗi khi stream câu trả lời'));
           } else if (ev.type === 'done' && ev.assistant_message) {
@@ -253,7 +273,6 @@ export function ChatPage() {
       }
 
       streamFinished = true;
-      // Đợi xả hết phần chữ còn lại trong hàng đợi (tối đa ~400ms) để kết thúc mượt
       const waitStart = Date.now();
       while (pendingChars.length > 0 && Date.now() - waitStart < 600) {
         await new Promise((r) => window.setTimeout(r, 25));
@@ -355,11 +374,11 @@ export function ChatPage() {
       {showLeftMobile && (
         <div className="fixed inset-0 z-40 flex md:hidden">
           <div
-            className="fixed inset-0 bg-slate-950/50"
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px]"
             onClick={() => setShowLeftMobile(false)}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-72 max-w-[82vw] h-full">
+          <div className="relative z-10 w-72 max-w-[82vw] h-full shadow-2xl">
             <ConversationSidebar
               conversations={conversations}
               activeId={conversationId}
@@ -378,10 +397,10 @@ export function ChatPage() {
         </div>
       )}
 
-      {/* Center Chat Workspace */}
+      {/* Center Chat Canvas */}
       <div className="flex min-w-0 flex-1 flex-col h-full bg-canvas">
-        {/* Model & RAG Config Topbar */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2.5">
+        {/* Precision Control Header */}
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/95 backdrop-blur-sm px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -392,13 +411,39 @@ export function ChatPage() {
               <PanelLeft className="h-4 w-4" />
             </button>
 
-            <div className="flex items-center gap-1.5 text-xs text-ink-muted">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-brand hidden sm:block" aria-hidden="true" />
+            {/* Segmented Mode Toggle: RAG Stream vs Agent */}
+            <div className="inline-flex items-center rounded-xl border border-line bg-canvas p-0.5">
+              <button
+                type="button"
+                onClick={() => setUseAgent(false)}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-all cursor-pointer',
+                  !useAgent ? 'bg-surface text-ink shadow-2xs' : 'text-ink-muted hover:text-ink',
+                )}
+              >
+                <Zap className="h-3 w-3 text-brand" aria-hidden="true" />
+                RAG Stream
+              </button>
+              <button
+                type="button"
+                onClick={() => setUseAgent(true)}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-all cursor-pointer',
+                  useAgent ? 'bg-surface text-brand shadow-2xs' : 'text-ink-muted hover:text-ink',
+                )}
+              >
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                AI Agent
+              </button>
+            </div>
+
+            {/* Compact Model Selectors */}
+            <div className="flex items-center gap-1.5">
               <select
                 aria-label="Chọn mô hình LLM"
                 value={llm}
                 onChange={(e) => setLlm(e.target.value)}
-                className="h-8 rounded-lg border border-line bg-canvas px-2 font-mono text-xs text-ink focus:border-brand focus:outline-none cursor-pointer"
+                className="h-8 rounded-lg border border-line bg-canvas px-2 font-mono text-xs text-ink hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer"
               >
                 {(models?.llms ?? ['gemini', 'llama3', 'mistral']).map((item) => (
                   <option key={item} value={item}>
@@ -411,7 +456,7 @@ export function ChatPage() {
                 aria-label="Chọn mô hình Embedding"
                 value={embedding}
                 onChange={(e) => setEmbedding(e.target.value)}
-                className="h-8 rounded-lg border border-line bg-canvas px-2 font-mono text-xs text-ink focus:border-brand focus:outline-none cursor-pointer"
+                className="h-8 rounded-lg border border-line bg-canvas px-2 font-mono text-xs text-ink hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer"
               >
                 {(models?.embeddings ?? ['gemini', 'bge-m3', 'ada-002', 'phobert']).map((item) => (
                   <option key={item} value={item}>
@@ -424,7 +469,7 @@ export function ChatPage() {
                 aria-label="Chọn Vector Store"
                 value={store}
                 onChange={(e) => setStore(e.target.value)}
-                className="hidden sm:block h-8 rounded-lg border border-line bg-canvas px-2 font-mono text-xs text-ink focus:border-brand focus:outline-none cursor-pointer"
+                className="hidden sm:block h-8 rounded-lg border border-line bg-canvas px-2 font-mono text-xs text-ink hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer"
               >
                 {(models?.stores ?? ['chroma', 'faiss']).map((item) => (
                   <option key={item} value={item}>
@@ -437,7 +482,7 @@ export function ChatPage() {
                 aria-label="Số đoạn ngữ cảnh top_k"
                 value={topK}
                 onChange={(e) => setTopK(Number(e.target.value))}
-                className="hidden xl:block h-8 rounded-lg border border-line bg-canvas px-2 font-mono text-xs text-ink focus:border-brand focus:outline-none cursor-pointer"
+                className="hidden xl:block h-8 rounded-lg border border-line bg-canvas px-2 font-mono text-xs text-ink hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer"
               >
                 {[4, 6, 8, 10, 12].map((k) => (
                   <option key={k} value={k}>
@@ -447,80 +492,86 @@ export function ChatPage() {
               </select>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setHybrid((v) => !v)}
-                className={`h-8 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
-                  hybrid
-                    ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
-                    : 'border-line bg-canvas text-ink-muted hover:text-ink'
-                }`}
-              >
-                Hybrid
-              </button>
-              <button
-                type="button"
-                onClick={() => setUseAgent((v) => !v)}
-                className={`inline-flex items-center gap-1 h-8 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
-                  useAgent
-                    ? 'border-brand/40 bg-brand-soft text-brand'
-                    : 'border-line bg-canvas text-ink-muted hover:text-ink'
-                }`}
-              >
-                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                Agent
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setHybrid((v) => !v)}
+              className={cn(
+                'h-8 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer',
+                hybrid
+                  ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+                  : 'border-line bg-canvas text-ink-muted hover:text-ink',
+              )}
+            >
+              Hybrid {hybrid ? 'ON' : 'OFF'}
+            </button>
           </div>
 
           <button
             type="button"
             onClick={() => setShowCitations((v) => !v)}
-            className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+            className={cn(
+              'inline-flex items-center gap-1.5 h-8 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer',
               showCitations
                 ? 'border-brand/40 bg-brand-soft text-brand'
-                : 'border-line bg-canvas text-ink-muted hover:text-ink'
-            }`}
+                : 'border-line bg-canvas text-ink-muted hover:text-ink',
+            )}
             aria-label="Bật tắt bảng nguồn trích dẫn"
           >
             <BookMarked className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Nguồn trích dẫn</span>
+            <span className="hidden sm:inline">Trích dẫn</span>
+            {selectedSourceMsg?.sources?.length ? (
+              <span className="rounded-full bg-brand px-1.5 py-0.2 font-mono text-[10px] font-bold text-white">
+                {selectedSourceMsg.sources.length}
+              </span>
+            ) : null}
           </button>
-        </div>
+        </header>
 
-        {/* Messages Scroll Area */}
-        <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+        {/* Messages Viewport */}
+        <div
+          className={cn(
+            'flex-1 overflow-y-auto px-4 py-6 sm:px-6',
+            messages.length === 0 && !streamDraft && 'bg-dot-grid',
+          )}
+        >
           <div className="mx-auto max-w-3xl space-y-6">
             {loadingDetail ? (
-              <div className="flex items-center justify-center py-16 text-sm text-ink-muted gap-2">
+              <div className="flex items-center justify-center py-20 text-sm text-ink-muted gap-2.5">
                 <Loader2 className="h-4 w-4 animate-spin text-brand" />
-                Đang tải lịch sử cuộc trò chuyện...
+                Đang tải lịch sử hội thoại...
               </div>
             ) : messages.length === 0 && !streamDraft ? (
-              <div className="py-10 text-center space-y-6">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-soft text-brand">
-                  <Bot className="h-6 w-6" aria-hidden="true" />
-                </div>
-                <div className="space-y-1.5">
-                  <h1 className="text-xl font-bold tracking-tight text-ink">
-                    Bắt đầu hỏi đáp tài liệu nội bộ
+              <div className="py-10 sm:py-14 space-y-8 animate-fade-up">
+                <div className="text-center space-y-3">
+                  <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-1 text-xs text-ink-muted shadow-2xs">
+                    <Database className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+                    <span className="font-mono font-semibold text-ink">{docs.length}</span>
+                    <span>tài liệu nội bộ sẵn sàng tra cứu</span>
+                  </div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+                    Bạn muốn tra cứu nội dung gì hôm nay?
                   </h1>
-                  <p className="mx-auto max-w-lg text-sm text-ink-muted">
-                    Hệ thống tự động ghi nhớ lịch sử hội thoại, truyền câu trả lời theo thời gian thực (Streaming)
-                    và đính kèm trích dẫn nguồn từ kho tài liệu.
+                  <p className="mx-auto max-w-lg text-sm text-ink-muted leading-relaxed">
+                    Hỏi đáp trực tiếp trên kho tài liệu với trích dẫn trang cụ thể, công thức toán học
+                    KaTeX và bộ nhớ ngữ cảnh xuyên suốt cuộc trò chuyện.
                   </p>
                 </div>
 
-                <div className="grid gap-2.5 sm:grid-cols-2 text-left max-w-2xl mx-auto">
-                  {SUGGESTED_PROMPTS.map((prompt) => (
+                <div className="grid gap-3 sm:grid-cols-2 max-w-2xl mx-auto">
+                  {STARTER_CARDS.map((card) => (
                     <button
-                      key={prompt}
+                      key={card.tag}
                       type="button"
-                      onClick={() => void handleSend(prompt)}
-                      className="rounded-xl border border-line bg-surface p-3.5 text-xs font-medium text-ink hover:border-brand/50 hover:bg-brand-soft/40 transition-colors cursor-pointer"
+                      onClick={() => void handleSend(card.prompt)}
+                      className="group flex flex-col justify-between gap-2.5 rounded-2xl border border-line bg-surface p-4 text-left shadow-2xs hover:border-brand/50 hover:shadow-sm transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                     >
-                      {prompt}
+                      <div className="flex items-center justify-between w-full">
+                        <Badge tone="brand">{card.tag}</Badge>
+                        <ArrowUpRight className="h-4 w-4 text-ink-muted/60 group-hover:text-brand group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
+                      </div>
+                      <p className="text-xs font-medium leading-relaxed text-ink line-clamp-2">
+                        {card.prompt}
+                      </p>
                     </button>
                   ))}
                 </div>
@@ -538,46 +589,62 @@ export function ChatPage() {
 
                 {/* Live Streaming Draft */}
                 {streamDraft && (
-                  <div className="space-y-6">
-                    <div className="flex justify-end gap-3">
-                      <div className="max-w-[82%] rounded-2xl rounded-tr-sm border border-brand/20 bg-brand-soft px-4 py-3 text-sm text-ink leading-relaxed">
+                  <div className="space-y-6 animate-fade-up">
+                    <div className="flex justify-end items-start gap-3">
+                      <div className="max-w-[82%] rounded-2xl rounded-tr-sm bg-brand px-4 py-3 text-sm text-white shadow-xs leading-relaxed">
                         <p className="whitespace-pre-wrap break-words">{streamDraft.userQuestion}</p>
                       </div>
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink-muted">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted">
                         <UserIcon className="h-4 w-4" aria-hidden="true" />
                       </div>
                     </div>
 
                     <div className="flex items-start gap-3">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand border border-brand/20">
                         {streamDraft.started ? (
                           <Bot className="h-4 w-4" />
                         ) : (
                           <Loader2 className="h-4 w-4 animate-spin" />
                         )}
                       </div>
-                      <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm border border-line bg-surface px-4 py-3.5 shadow-2xs">
-                        {streamDraft.answer ? (
-                          <MarkdownContent content={streamDraft.answer} streaming />
-                        ) : (
-                          <p className="text-xs text-ink-muted">Đang truy xuất ngữ cảnh và khởi tạo câu trả lời...</p>
-                        )}
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <span className="font-display font-semibold text-ink">RAG Assistant</span>
+                          <Badge tone="brand" className="text-[10px] py-0">Streaming</Badge>
+                        </div>
+                        <div className="rounded-2xl rounded-tl-sm border border-line bg-surface px-5 py-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                          {streamDraft.answer ? (
+                            <MarkdownContent content={streamDraft.answer} streaming />
+                          ) : (
+                            <div className="flex items-center gap-2 text-xs text-ink-muted">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" />
+                              Đang truy xuất tài liệu và tổng hợp câu trả lời...
+                            </div>
+                          )}
 
-                        {streamDraft.sources.length > 0 && (
-                          <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-line pt-3">
-                            <span className="text-[11px] font-medium text-ink-muted mr-1">Nguồn:</span>
-                            {streamDraft.sources.map((src) => (
-                              <span
-                                key={src.id}
-                                className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas px-2 py-0.5 font-mono text-[11px] text-ink"
-                              >
-                                <span className="font-semibold text-brand">[{src.source_index}]</span>
-                                <span className="max-w-[160px] truncate">{src.document_name}</span>
-                                {src.page ? <span className="text-ink-muted">tr.{src.page}</span> : null}
-                              </span>
-                            ))}
-                          </div>
-                        )}
+                          {streamDraft.sources.length > 0 && (
+                            <div className="mt-4 border-t border-line pt-3">
+                              <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
+                                Nguồn đối chiếu ({streamDraft.sources.length})
+                              </p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {streamDraft.sources.map((src) => (
+                                  <span
+                                    key={src.id}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-2.5 py-1 font-mono text-[11px] text-ink"
+                                  >
+                                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded bg-brand-soft px-1 text-[10px] font-bold text-brand">
+                                      {src.source_index}
+                                    </span>
+                                    <FileText className="h-3 w-3 shrink-0 text-ink-muted" />
+                                    <span className="max-w-[150px] truncate">{src.document_name}</span>
+                                    {src.page != null && <span className="text-ink-muted">tr.{src.page}</span>}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -585,11 +652,11 @@ export function ChatPage() {
 
                 {sending && useAgent && (
                   <div className="flex items-center gap-3">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-soft text-brand border border-brand/20">
                       <Loader2 className="h-4 w-4 animate-spin" />
                     </div>
                     <div className="rounded-2xl border border-line bg-surface px-4 py-3 text-xs text-ink-muted">
-                      Agent đang phân tích câu hỏi và tra cứu tài liệu nhiều bước...
+                      AI Agent đang phân tích câu hỏi và tra cứu tài liệu nhiều bước...
                     </div>
                   </div>
                 )}
@@ -600,44 +667,48 @@ export function ChatPage() {
           </div>
         </div>
 
-        {/* Composer */}
-        <div className="shrink-0 border-t border-line bg-surface px-4 py-3 sm:px-6">
+        {/* Elevated Floating Composer */}
+        <div className="shrink-0 border-t border-line bg-surface/95 backdrop-blur-md px-4 py-3.5 sm:px-6">
           <div className="mx-auto max-w-3xl">
-            <div className="flex items-end gap-2 rounded-xl border border-line bg-canvas p-2 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20 transition-all">
-              <textarea
-                rows={1}
-                maxLength={2000}
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="Đặt câu hỏi về tài liệu nội bộ... (Enter để gửi, Shift+Enter xuống dòng)"
-                aria-label="Nhập câu hỏi"
-                disabled={sending}
-                className="max-h-36 min-h-[38px] flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-ink placeholder:text-ink-muted/70 focus:outline-none"
-              />
-              <Button
-                type="button"
-                size="sm"
-                loading={sending}
-                disabled={!question.trim()}
-                onClick={() => void handleSend()}
-                className="h-9 px-3.5 shrink-0"
-              >
-                <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                Gửi
-              </Button>
-            </div>
-            <div className="mt-1.5 flex items-center justify-between px-1 text-[11px] text-ink-muted">
-              <span>AI ghi nhớ ngữ cảnh các lượt nhắn trước · Trả lời Streaming theo thời gian thực.</span>
-              <span className="font-mono">{question.length}/2000</span>
+            <div className="rounded-2xl border border-line bg-canvas p-2 shadow-2xs focus-within:border-brand focus-within:bg-surface focus-within:ring-2 focus-within:ring-brand/15 transition-all">
+              <div className="flex items-end gap-2">
+                <textarea
+                  rows={1}
+                  maxLength={2000}
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  placeholder="Nhập câu hỏi hoặc tiêu đề mục cần tra cứu... (Enter để gửi)"
+                  aria-label="Nhập câu hỏi"
+                  disabled={sending}
+                  className="max-h-40 min-h-[40px] flex-1 resize-none bg-transparent px-2.5 py-2 text-sm text-ink placeholder:text-ink-muted/65 focus:outline-none"
+                />
+                <Button
+                  type="button"
+                  size="md"
+                  loading={sending}
+                  disabled={!question.trim()}
+                  onClick={() => void handleSend()}
+                  className="h-10 px-4 shrink-0"
+                >
+                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                  Gửi
+                </Button>
+              </div>
+              <div className="mt-1.5 flex items-center justify-between border-t border-line/60 px-2.5 pt-1.5 text-[11px] text-ink-muted">
+                <span className="truncate font-mono text-[10px]">
+                  {llm} · {embedding} · {useAgent ? 'Agent Multi-step' : 'SSE Stream'} · Nhớ ngữ cảnh
+                </span>
+                <span className="font-mono text-[10px] tabular-nums">{question.length}/2000</span>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Desktop Right Citation Panel */}
+      {/* Desktop Citation Inspector */}
       {showCitations && (
-        <div className="hidden xl:block w-80 shrink-0 h-full">
+        <div className="hidden xl:block w-84 shrink-0 h-full">
           <CitationPanel
             message={selectedSourceMsg}
             highlightedIndex={highlightedCitation}
@@ -650,11 +721,11 @@ export function ChatPage() {
       {showCitations && (
         <div className="fixed inset-0 z-40 flex justify-end xl:hidden">
           <div
-            className="fixed inset-0 bg-slate-950/50"
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px]"
             onClick={() => setShowCitations(false)}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-88 max-w-[90vw] h-full">
+          <div className="relative z-10 w-88 max-w-[90vw] h-full shadow-2xl">
             <CitationPanel
               message={selectedSourceMsg}
               highlightedIndex={highlightedCitation}
@@ -668,7 +739,7 @@ export function ChatPage() {
         <button
           type="button"
           onClick={() => setShowLeftMobile(false)}
-          className="fixed right-4 top-4 z-50 md:hidden flex h-9 w-9 items-center justify-center rounded-full bg-surface text-ink shadow-md cursor-pointer"
+          className="fixed right-4 top-4 z-50 md:hidden flex h-9 w-9 items-center justify-center rounded-full bg-surface text-ink border border-line shadow-md cursor-pointer"
           aria-label="Đóng danh sách hội thoại"
         >
           <X className="h-4 w-4" />
